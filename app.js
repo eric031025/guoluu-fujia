@@ -145,7 +145,11 @@ function showConfirm(p) {
   pending = p;
   $('#cName').value = p.name || '';
   $('#cAddr').textContent = (p.address ? p.address + ' · ' : '') + `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}` + (p.via === 'geocode' ? '（位置是用地址推算的，距離會標「約」；導航會直接用店名和地址，停在正確門口）' : '');
-  $('#cCheck').href = `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lon}`;
+  // 推算位置的店：打開 Google 地圖的店家頁面確認，而不是顯示推算出來的點
+  $('#cCheck').href = p.via === 'geocode'
+    ? (p.url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${p.name || ''} ${p.address || ''}`)}`)
+    : `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lon}`;
+  $('#cCheck').textContent = p.via === 'geocode' ? '在 Google 地圖看這間店' : '在地圖上確認位置';
   $('#cIndoor').checked = false;
   $('#confirmBox').hidden = false; pasteMsg('');
   if (!p.name) $('#cName').focus();

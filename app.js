@@ -19,8 +19,9 @@ function dist(a, b) {
   return 2 * R * Math.asin(Math.sqrt(h));
 }
 const fmtDist = m => m < 1000 ? Math.round(m / 10) * 10 + ' m' : (m / 1000).toFixed(m < 10000 ? 1 : 0) + ' km';
-const navUrl = p => `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}&travelmode=driving`;
-const infoUrl = p => p.url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.name)}`;
+// 位置是用地址推算的店：導航交給 Google 用「店名＋地址」找，才會停在正確門口
+const navUrl = p => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(p.approx && p.note ? `${p.name} ${p.note}` : `${p.lat},${p.lon}`)}&travelmode=driving`;
+const infoUrl = p => p.url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.note ? `${p.name} ${p.note}` : p.name)}`;
 
 // ---------- 中心點 ----------
 function center() {
@@ -69,7 +70,7 @@ function renderSaved() {
     <div class="card"><div class="row">
       <div class="grow"><div class="name">${esc(p.name)}${p.indoor ? '<span class="tag">室內</span>' : ''}</div>
         ${p.note ? `<div class="sub">${esc(p.note)}</div>` : ''}</div>
-      ${d != null ? `<div class="dist">${fmtDist(d)}</div>` : ''}
+      ${d != null ? `<div class="dist">${p.approx ? '約 ' : ''}${fmtDist(d)}</div>` : ''}
     </div>
     <div class="btns">
       <a class="b go" href="${esc(navUrl(p))}" target="_blank" rel="noopener">導航</a>
@@ -143,7 +144,7 @@ async function resolveLink(text) {
 function showConfirm(p) {
   pending = p;
   $('#cName').value = p.name || '';
-  $('#cAddr').textContent = (p.address ? p.address + ' · ' : '') + `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}` + (p.via === 'geocode' ? '（位置是用地址推算的，建議確認一下）' : '');
+  $('#cAddr').textContent = (p.address ? p.address + ' · ' : '') + `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}` + (p.via === 'geocode' ? '（位置是用地址推算的，距離會標「約」；導航會直接用店名和地址，停在正確門口）' : '');
   $('#cCheck').href = `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lon}`;
   $('#cIndoor').checked = false;
   $('#confirmBox').hidden = false; pasteMsg('');
@@ -163,7 +164,7 @@ $('#cCancel').addEventListener('click', () => { pending = null; $('#confirmBox')
 $('#cAdd').addEventListener('click', () => {
   if (!pending) return;
   const name = $('#cName').value.trim(); if (!name) return $('#cName').focus();
-  const ok = addPlace({ name, lat: pending.lat, lon: pending.lon, url: pending.url || '', note: pending.address || '', indoor: $('#cIndoor').checked });
+  const ok = addPlace({ name, lat: pending.lat, lon: pending.lon, url: pending.url || '', note: pending.address || '', approx: pending.via === 'geocode', indoor: $('#cIndoor').checked });
   pending = null; $('#confirmBox').hidden = true; $('#pasteInput').value = '';
   pasteMsg(ok ? `已加入「${name}」` : '這間已經在收藏裡了'); refresh();
 });

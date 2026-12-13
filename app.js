@@ -3,7 +3,7 @@
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-const VERSION = 'v1.6';
+const VERSION = 'v1.7';
 
 // ---------- 儲存 ----------
 const KEY = 'guoluu.v1';
@@ -215,6 +215,7 @@ const zh = v => typeof v === 'string' ? v : (v?.Zh_tw || v?.En || '');
 async function findParking() {
   const c = center(), box = $('#parkList'), msg = $('#parkMsg');
   if (!c) { msg.textContent = '先定位，或在上面選一間收藏的店當中心'; return; }
+  $('#parkGoogle').href = `https://www.google.com/maps/search/${encodeURIComponent('停車場')}/@${c.lat},${c.lon},17z`;
   msg.textContent = '讀取中…'; box.innerHTML = '';
   try {
     const tok = await tdxToken(), lots = [];
@@ -227,7 +228,7 @@ async function findParking() {
       lots.push(...parks.map(p => ({ ...p, d: dist(c, p) })).filter(p => p.d <= S.radius));
     }
     lots.sort((a, b) => a.d - b.d);
-    msg.textContent = lots.length ? `半徑 ${fmtDist(S.radius)} 內 ${lots.length} 個停車場，近的排前面` : `半徑 ${fmtDist(S.radius)} 內找不到停車場，可以到設定把半徑調大`;
+    msg.textContent = lots.length ? `政府登記的停車場：半徑 ${fmtDist(S.radius)} 內 ${lots.length} 個，近的排前面` : `半徑 ${fmtDist(S.radius)} 內找不到停車場，可以到設定把半徑調大`;
     // 導航用「停車場名稱＋地址」交給 Google 找，才會停在停車場入口，而不是政府資料裡的座標點
     const parkNav = p => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${p.n} ${p.a}`.trim())}&travelmode=driving`;
     box.innerHTML = lots.slice(0, 30).map(p => `

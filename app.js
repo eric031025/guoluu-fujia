@@ -3,7 +3,7 @@
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-const VERSION = 'v1.10';
+const VERSION = 'v1.11';
 // 連結解析服務（Cloudflare Worker），內建，使用者不用設定
 const RESOLVER = 'https://guoluu-resolve.eric031025.workers.dev';
 

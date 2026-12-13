@@ -1,0 +1,16 @@
+{
+  "name": "國旅副駕",
+  "short_name": "國旅副駕",
+  "description": "開車國旅用：收藏的店依距離排序、附近停車場剩餘車位、天氣與雨天備案、一鍵回家",
+  "lang": "zh-Hant-TW",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0b6b3a",
+  "theme_color": "#0b6b3a",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

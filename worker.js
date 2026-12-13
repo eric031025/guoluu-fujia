@@ -1,5 +1,5 @@
 // 國旅副駕 — Google 地圖連結解析服務（Cloudflare Worker，從 GitHub 自動部署）
-// 用法：GET /?url=<Google 地圖連結>  →  { name, address, lat, lon, url, via }
+// 用法：GET /?url=<Google 地圖連結>  →  { name, address, lat, lon, url, via, chain }
 // 只接受 Google 地圖網址，也只回應下面列出的網站，不會變成任何人都能用的代理。
 
 const ALLOWED_ORIGINS = [
@@ -27,35 +27,28 @@ export default {
       try { u = new URL(input.trim()); } catch { return reply({ error: '不是有效的網址' }, 400); }
       if (!GOOGLE_HOSTS.test(u.hostname)) return reply({ error: '只支援 Google 地圖的連結' }, 400);
 
-      // 1. 一路跟著轉址，拿到最後的完整網址
+      // 1. 只跟著短網址那一跳走。Google 會把雲端伺服器當機器人、轉去驗證頁，所以不去開 google.com 的頁面。
       let finalUrl = u.toString();
-      for (let i = 0; i < 6; i++) {
+      const chain = [finalUrl];
+      for (let i = 0; i < 4 && /goo\.gl$/.test(new URL(finalUrl).hostname); i++) {
         const r = await fetch(finalUrl, { redirect: 'manual', headers: { 'user-agent': UA, 'accept-language': 'zh-TW,zh;q=0.9' } });
         const loc = r.headers.get('location');
         if (!(r.status >= 300 && r.status < 400 && loc)) break;
-        let next = new URL(loc, finalUrl);
-        if (next.hostname.startsWith('consent.')) next = new URL(next.searchParams.get('continue') || finalUrl);
-        finalUrl = next.toString();
+        finalUrl = unwrap(new URL(loc, finalUrl).toString());
+        chain.push(finalUrl);
       }
+      if (/\/sorry\//.test(finalUrl)) return reply({ error: 'Google 暫時擋下了查詢，過幾分鐘再試', chain }, 503);
 
       const out = { url: finalUrl, ...fromUrl(finalUrl) };
 
-      // 2. 網址裡沒有座標時，讀頁面內容找
-      if (out.lat == null || !out.name) {
-        const html = await (await fetch(finalUrl, { headers: { 'user-agent': UA, 'accept-language': 'zh-TW,zh;q=0.9', cookie: 'CONSENT=YES+' } })).text();
-        const fromPage = fromHtml(html);
-        if (out.lat == null && fromPage.lat != null) Object.assign(out, { lat: fromPage.lat, lon: fromPage.lon, via: 'page' });
-        if (!out.name && fromPage.name) out.name = fromPage.name;
-        if (!out.address && fromPage.address) out.address = fromPage.address;
-      }
-
-      // 3. 還是沒有，就用地址或店名去查（OpenStreetMap）
+      // 2. 網址裡沒有座標時，用地址或店名去查（OpenStreetMap）
       if (out.lat == null) {
-        for (const q of [out.address, out.query, out.name].filter(Boolean)) {
+        for (const q of candidates(out)) {
           const g = await geocode(q);
-          if (g) { Object.assign(out, g, { via: 'geocode' }); break; }
+          if (g) { Object.assign(out, g, { via: 'geocode', matched: q }); break; }
         }
       }
+      out.chain = chain;
 
       if (out.lat == null) return reply({ ...out, error: '找不到這個地點的座標' }, 422);
       return reply(out);
@@ -64,6 +57,30 @@ export default {
     }
   },
 };
+
+// 有些轉址會把真正的網址包在 link= 或 continue= 裡
+function unwrap(s) {
+  try {
+    const u = new URL(s);
+    const inner = u.searchParams.get('link') || u.searchParams.get('continue');
+    if (inner && /^https?:\/\//.test(inner) && !/\/sorry\//.test(inner)) return inner;
+  } catch {}
+  return s;
+}
+
+// 地址常常查不到門牌，就一路放寬：完整地址 → 去掉郵遞區號 → 只到路名 → 店名＋鄉鎮
+function candidates(o) {
+  const list = [];
+  const addr = (o.address || '').replace(/^\d{3,6}\s*/, '').replace(/^台灣/, '').trim();
+  if (addr) {
+    list.push(addr);
+    const road = addr.replace(/\d+(之\d+)?號.*$/, '').replace(/\d+巷.*$/, '').replace(/[\d\s]+$/, '');
+    if (road && road !== addr) list.push(road);
+  }
+  const town = (addr.match(/^(.{2,3}[縣市])?(.{1,4}?[鄉鎮市區])/) || [])[0] || '';
+  if (o.name) { if (town) list.push(town + ' ' + o.name); list.push(o.name); }
+  return [...new Set(list)];
+}
 
 function num(lat, lon) {
   lat = +lat; lon = +lon;
@@ -91,26 +108,6 @@ function fromUrl(s) {
     if (!out.name) out.name = parts[0];
     if (parts.length > 1) out.address = parts.slice(1).join(', ');
   }
-  return out;
-}
-
-function meta(html, prop) {
-  const m = html.match(new RegExp(`<meta[^>]+(?:property|itemprop|name)=["']${prop}["'][^>]*content=["']([^"']*)["']`, 'i'))
-         || html.match(new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]*(?:property|itemprop|name)=["']${prop}["']`, 'i'));
-  return m ? m[1].replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"') : '';
-}
-
-function fromHtml(html) {
-  const out = {};
-  const img = meta(html, 'og:image');
-  const c = (img.match(/center=(-?\d+\.\d+)%2C(-?\d+\.\d+)/) || img.match(/center=(-?\d+\.\d+),(-?\d+\.\d+)/) || []).slice(1);
-  const st = (html.match(/\[\[\[[\d.]+,(-?\d+\.\d+),(-?\d+\.\d+)\]/) || []).slice(1); // [zoom, lon, lat]
-  const p = num(...c) || (st.length ? num(st[1], st[0]) : null);
-  if (p) Object.assign(out, p);
-  const title = meta(html, 'og:title') || (html.match(/<title>([^<]*)<\/title>/) || [])[1] || '';
-  const t = title.replace(/\s*-\s*Google\s*(地圖|Maps)\s*$/i, '').split(/\s*·\s*/);
-  if (t[0] && !/^Google/.test(t[0])) out.name = t[0].trim();
-  if (t[1]) out.address = t.slice(1).join(' ').trim();
   return out;
 }
 

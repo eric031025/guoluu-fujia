@@ -3,7 +3,9 @@
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-const VERSION = 'v1.9';
+const VERSION = 'v1.10';
+// 連結解析服務（Cloudflare Worker），內建，使用者不用設定
+const RESOLVER = 'https://guoluu-resolve.eric031025.workers.dev';
 
 // ---------- 儲存 ----------
 const KEY = 'guoluu.v1';
@@ -227,19 +229,21 @@ function splitShare(text) {
   const before = url ? text.slice(0, text.indexOf(url)).trim().split('\n').filter(Boolean).pop() || '' : '';
   return { url, hint: before.replace(/[「」"]/g, '').trim() };
 }
-async function resolveLink(text) {
+// 把 Google 地圖分享出來的文字變成 { name, address, lat, lon, url, via }；失敗時丟出要給人看的訊息
+async function lookupLink(text) {
   const { url, hint } = splitShare(text || '');
-  if (!url) return pasteMsg('剪貼簿裡沒有網址。先到 Google 地圖按「分享」→「拷貝」。', true);
+  if (!url) throw new Error('剪貼簿裡沒有網址。先到 Google 地圖按「分享」→「拷貝」。');
   const local = parseCoord(url);
-  if (local && !/goo\.gl/.test(url)) return showConfirm({ name: hint || (decodeURIComponent(url).match(/\/place\/([^/@?]+)/) || [])[1]?.replace(/\+/g, ' ') || '', lat: local.lat, lon: local.lon, url });
-  if (!S.resolver) return pasteMsg('還沒設定連結解析服務：到「設定」貼上你的 Worker 網址。', true);
+  if (local && !/goo\.gl/.test(url)) return { name: hint || (decodeURIComponent(url).match(/\/place\/([^/@?]+)/) || [])[1]?.replace(/\+/g, ' ') || '', lat: local.lat, lon: local.lon, url };
+  let r, j;
+  try { r = await fetch((S.resolver || RESOLVER).replace(/\/+$/, '') + '/?url=' + encodeURIComponent(url)); j = await r.json(); }
+  catch { throw new Error('連不上網路，等一下再試。'); }
+  if (!r.ok || j.lat == null) throw new Error(j.error || '這個連結讀不到地點，換一個分享方式再試。');
+  return { ...j, name: j.name || hint, url: j.url || url };
+}
+async function resolveLink(text) {
   pasteMsg('解析中…');
-  try {
-    const r = await fetch(S.resolver.replace(/\/+$/, '') + '/?url=' + encodeURIComponent(url));
-    const j = await r.json();
-    if (!r.ok || j.lat == null) return pasteMsg((j.error || '解析失敗') + (j.name ? `（店名：${j.name}）` : ''), true);
-    showConfirm({ ...j, name: j.name || hint, url: j.url || url });
-  } catch { pasteMsg('連不上解析服務，檢查網路或「設定」裡的 Worker 網址。', true); }
+  try { showConfirm(await lookupLink(text)); } catch (e) { pasteMsg(e.message, true); }
 }
 function showConfirm(p) {
   pending = p;
@@ -304,7 +308,7 @@ async function tdxToken() {
 }
 async function tdxGet(path, tok) {
   const r = await fetch(`${TDX}/${path}${path.includes('?') ? '&' : '?'}$format=JSON`, { headers: tok ? { authorization: 'Bearer ' + tok } : {} });
-  if (r.status === 429) throw new Error('今天的查詢次數用完了，到設定填 TDX 金鑰就能解除');
+  if (r.status === 429) throw new Error('今天的停車資料查詢次數用完了，先用上面的「在 Google 地圖看附近所有停車場」');
   if (r.status === 404) return [];
   if (!r.ok) throw new Error('停車資料讀取失敗（' + r.status + '）');
   const j = await r.json();
@@ -372,36 +376,51 @@ async function loadWx() {
 
 // ---------- 回家 ----------
 // 中心點是目的地時：起點設成那裡，預覽回家的路線；是「我的位置」時：從目前位置導航
-const homeUrl = c => `https://www.google.com/maps/dir/?api=1${S.center !== 'gps' && c ? `&origin=${c.lat},${c.lon}` : ''}&destination=${S.home.lat},${S.home.lon}&travelmode=driving`;
+const homeDest = () => encodeURIComponent(S.home.approx && S.home.address ? S.home.address : `${S.home.lat},${S.home.lon}`);
+const homeUrl = c => `https://www.google.com/maps/dir/?api=1${S.center !== 'gps' && c ? `&origin=${c.lat},${c.lon}` : ''}&destination=${homeDest()}&travelmode=driving`;
 function renderHome() {
   const c = center(), card = $('#homeCard');
-  $('#homeTxt').textContent = S.home ? '已設定' : '還沒設定';
+  $('#homeTxt').textContent = S.home ? '目前：' + (S.home.address || '已設定') : '還沒設定，用下面任一個方式設定。';
   if (!S.home) { card.innerHTML = '<div class="empty">先到「設定」把家的位置存起來</div>'; return; }
   const d = c ? dist(c, S.home) : null;
   card.innerHTML = `${d != null ? `<div class="sub">從「${esc(c.label)}」直線距離</div><div class="big-sum">${fmtDist(d)}</div>` : ''}
     <div class="btns"><a class="b go big" href="${esc(homeUrl(c))}" target="_blank" rel="noopener">${S.center === 'gps' || !c ? '導航回家（含即時路況）' : `看從「${esc(c.label)}」回家要多久`}</a></div>
-    ${S.center !== 'gps' && c ? '<p class="msg">中心點是目的地時，會顯示從那裡回家的路線和時間，方便出發前估回程。要從現在位置導航，把上面的中心切回「我的位置」。</p>' : ''}`;
+    ${S.center !== 'gps' && c ? '<p class="msg">上面選的是目的地，所以會顯示從那裡回家的路線和時間，方便出發前估回程。要從現在位置導航，按上面的「回到我的位置」。</p>' : ''}`;
 }
 
 // ---------- 設定 ----------
-const setMsg = t => $('#setMsg').textContent = t;
-function fillSettings() { $('#tdxId').value = S.tdxId; $('#tdxSecret').value = S.tdxSecret; $('#radius').value = S.radius; $('#resolver').value = S.resolver; }
-$('#resolverSave').addEventListener('click', async () => {
-  let v = $('#resolver').value.trim(); if (v && !/^https?:\/\//.test(v)) v = 'https://' + v;
-  S.resolver = v.replace(/\/+$/, ''); save(); fillSettings();
-  if (!S.resolver) return $('#resolverMsg').textContent = '已清除';
-  $('#resolverMsg').textContent = '測試連線中…';
-  try { const r = await fetch(S.resolver + '/?url=' + encodeURIComponent('https://example.com')); $('#resolverMsg').textContent = r.status === 400 ? '已儲存，連線正常 ✓' : `已儲存，但回應怪怪的（${r.status}）`; }
-  catch { $('#resolverMsg').textContent = '已儲存，但連不上：檢查網址，或 Worker 裡的 ALLOWED_ORIGINS'; }
+function fillSettings() {
+  const sel = $('#radius'), v = String(S.radius);
+  if (![...sel.options].some(o => o.value === v)) sel.insertAdjacentHTML('beforeend', `<option value="${esc(v)}">${esc(fmtDist(S.radius))}</option>`);
+  sel.value = v;
+}
+$('#radius').addEventListener('change', e => { S.radius = +e.target.value; save(); $('#parkList').innerHTML = ''; });
+const homeMsg = (t, bad) => { const m = $('#homeMsg'); m.textContent = t; m.classList.toggle('err', !!bad); };
+async function setHomeFrom(text) {
+  homeMsg('解析中…');
+  try {
+    const p = await lookupLink(text);
+    S.home = { lat: p.lat, lon: p.lon, address: p.address || p.name || '', approx: p.via === 'geocode' };
+    save(); renderHome(); homeMsg('已設定 ✓'); $('#homeManual').hidden = true; $('#homeInput').value = '';
+  } catch (e) { homeMsg(e.message, true); }
+}
+$('#homePaste').addEventListener('click', async () => {
+  try { await setHomeFrom(await navigator.clipboard.readText()); }
+  catch { $('#homeManual').hidden = false; $('#homeInput').focus(); homeMsg('讀不到剪貼簿，請把連結貼在下面的框裡。'); }
 });
-$('#tdxSave').addEventListener('click', () => {
-  S.tdxId = $('#tdxId').value.trim(); S.tdxSecret = $('#tdxSecret').value.trim();
-  S.radius = Math.min(5000, Math.max(200, +$('#radius').value || 1500));
-  try { localStorage.removeItem('guoluu.tok'); } catch {}
-  save(); fillSettings(); setMsg('已儲存');
+$('#homeGo').addEventListener('click', () => setHomeFrom($('#homeInput').value));
+$('#homeHere').addEventListener('click', async () => {
+  homeMsg('定位中…');
+  const g = await locate(); if (!g) return homeMsg('定位失敗，檢查定位權限', true);
+  let address = '';
+  try {
+    const j = await (await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&accept-language=zh-TW&lat=${g.lat}&lon=${g.lon}`)).json();
+    const a = j.address || {};
+    address = [a.county, a.city, a.town, a.suburb, a.city_district, a.road, a.house_number && a.house_number + '號'].filter(Boolean).filter((x, i, arr) => arr.indexOf(x) === i).join('');
+  } catch {}
+  S.home = { lat: g.lat, lon: g.lon, address: address ? address + ' 附近' : '目前位置', approx: false };
+  save(); renderHome(); homeMsg('已設定 ✓');
 });
-$('#homeHere').addEventListener('click', async () => { const g = await locate(); if (g) { S.home = { lat: g.lat, lon: g.lon }; save(); renderHome(); } });
-$('#homeSave').addEventListener('click', () => { const c = parseCoord($('#homeCoord').value); if (!c) { $('#homeTxt').textContent = '座標格式要像 24.83,121.01'; return; } S.home = c; save(); renderHome(); });
 $('#bkCopy').addEventListener('click', async () => {
   const t = JSON.stringify({ places: S.places, trips: S.trips, home: S.home, radius: S.radius });
   try { await navigator.clipboard.writeText(t); $('#bkMsg').textContent = '已複製，貼到備忘錄存起來'; } catch { $('#bkText').value = t; $('#bkMsg').textContent = '無法自動複製，備份已放在上面的框裡'; }

@@ -177,32 +177,22 @@ nav button.on{color:var(--signtext)}
   <div class="card">
     <div class="name">家的位置</div>
     <p class="msg" id="homeTxt"></p>
-    <div class="btns">
-      <button class="b go" id="homeHere" type="button">把現在位置設為家</button>
+    <button class="b go big" id="homePaste" type="button">貼上家的 Google 地圖連結</button>
+    <p class="msg">在 Google 地圖搜尋你家地址 →「分享」→「拷貝」，回來按上面這顆。</p>
+    <button class="b big" id="homeHere" type="button">我現在在家，用目前位置</button>
+    <div id="homeManual" hidden>
+      <label for="homeInput">或把連結貼在這裡</label>
+      <input type="text" id="homeInput" placeholder="https://maps.app.goo.gl/…" autocomplete="off">
+      <div class="btns"><button class="b go" id="homeGo" type="button">設為家</button></div>
     </div>
-    <label for="homeCoord">或輸入座標</label>
-    <input type="text" id="homeCoord" placeholder="24.83,121.01">
-    <div class="btns"><button class="b" id="homeSave" type="button">儲存座標</button></div>
+    <p class="msg" id="homeMsg"></p>
   </div>
   <div class="card">
-    <div class="name">連結解析服務</div>
-    <p class="msg">你部署好的 Cloudflare Worker 網址，用來把 Google 地圖的短網址轉成店名和位置。</p>
-    <label for="resolver">Worker 網址</label>
-    <input type="text" id="resolver" placeholder="https://guoluu-resolve.你的帳號.workers.dev" autocomplete="off">
-    <div class="btns"><button class="b go" id="resolverSave" type="button">儲存</button></div>
-    <p class="msg" id="resolverMsg"></p>
-  </div>
-  <div class="card">
-    <div class="name">TDX 停車資料金鑰</div>
-    <p class="msg">到 tdx.transportdata.tw 免費註冊、建立 API 金鑰，把 Client Id 和 Client Secret 貼在這裡。金鑰只存在這支手機。沒填也能試，但每天次數很少。</p>
-    <label for="tdxId">Client Id</label>
-    <input type="text" id="tdxId" autocomplete="off">
-    <label for="tdxSecret">Client Secret</label>
-    <input type="password" id="tdxSecret" autocomplete="off">
-    <label for="radius">搜尋半徑（公尺）</label>
-    <input type="number" id="radius" min="200" max="5000" step="100">
-    <div class="btns"><button class="b go" id="tdxSave" type="button">儲存</button></div>
-    <p class="msg" id="setMsg"></p>
+    <div class="name">停車場搜尋範圍</div>
+    <p class="msg">「停車」頁的清單會找這個距離以內的停車場。</p>
+    <select class="in" id="radius">
+      <option value="500">500 公尺</option><option value="1000">1 公里</option><option value="1500">1.5 公里</option><option value="2000">2 公里</option><option value="3000">3 公里</option>
+    </select>
   </div>
   <div class="card">
     <div class="name">備份</div>

@@ -1,4 +1,4 @@
-// 國旅副駕 — Google 地圖連結解析服務（Cloudflare Worker）
+// 國旅副駕 — Google 地圖連結解析服務（Cloudflare Worker，從 GitHub 自動部署）
 // 用法：GET /?url=<Google 地圖連結>  →  { name, address, lat, lon, url, via }
 // 只接受 Google 地圖網址，也只回應下面列出的網站，不會變成任何人都能用的代理。
 

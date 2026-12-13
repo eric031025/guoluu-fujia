@@ -1,0 +1,6 @@
+// Cloudflare Worker 設定：只部署 worker.js（連結解析服務），其他檔案是 GitHub Pages 用的
+{
+  "name": "guoluu-resolve",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01"
+}

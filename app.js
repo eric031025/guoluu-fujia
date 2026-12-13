@@ -3,7 +3,7 @@
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-const VERSION = 'v1.7';
+const VERSION = 'v1.8';
 
 // ---------- 儲存 ----------
 const KEY = 'guoluu.v1';
@@ -272,13 +272,16 @@ async function loadWx() {
 }
 
 // ---------- 回家 ----------
+// 中心點是目的地時：起點設成那裡，預覽回家的路線；是「我的位置」時：從目前位置導航
+const homeUrl = c => `https://www.google.com/maps/dir/?api=1${S.center !== 'gps' && c ? `&origin=${c.lat},${c.lon}` : ''}&destination=${S.home.lat},${S.home.lon}&travelmode=driving`;
 function renderHome() {
   const c = center(), card = $('#homeCard');
   $('#homeTxt').textContent = S.home ? `目前：${S.home.lat.toFixed(4)}, ${S.home.lon.toFixed(4)}` : '還沒設定';
   if (!S.home) { card.innerHTML = '<div class="empty">先到「設定」把家的位置存起來</div>'; return; }
   const d = c ? dist(c, S.home) : null;
   card.innerHTML = `${d != null ? `<div class="sub">從「${esc(c.label)}」直線距離</div><div class="big-sum">${fmtDist(d)}</div>` : ''}
-    <div class="btns"><a class="b go big" href="${esc(navUrl(S.home))}" target="_blank" rel="noopener">導航回家（含即時路況）</a></div>`;
+    <div class="btns"><a class="b go big" href="${esc(homeUrl(c))}" target="_blank" rel="noopener">${S.center === 'gps' || !c ? '導航回家（含即時路況）' : `看從「${esc(c.label)}」回家要多久`}</a></div>
+    ${S.center !== 'gps' && c ? '<p class="msg">中心點是目的地時，會顯示從那裡回家的路線和時間，方便出發前估回程。要從現在位置導航，把上面的中心切回「我的位置」。</p>' : ''}`;
 }
 
 // ---------- 設定 ----------

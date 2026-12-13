@@ -56,6 +56,12 @@ input[type=text],input[type=number],input[type=password],textarea{width:100%;fon
 .chk input{width:22px;height:22px}
 summary{cursor:pointer;min-height:44px;display:flex;align-items:center}
 [hidden]{display:none!important}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:2px 0 6px;margin-bottom:8px;-webkit-overflow-scrolling:touch}
+.chip{flex:none;border:1px solid var(--bd);background:var(--card);border-radius:99px;min-height:42px;padding:0 16px;font-weight:700;cursor:pointer}
+.chip.on{background:var(--sign);color:#fff;border-color:var(--sign)}
+.chip.add{border-style:dashed;color:var(--mut)}
+select.in{min-height:44px;border:1px solid var(--bd);border-radius:12px;background:var(--bg);padding:0 10px;font-size:16px;max-width:100%}
+.more{border-top:1px solid var(--bd);margin-top:12px;padding-top:2px}
 
 nav{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--bd);display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding-bottom:env(safe-area-inset-bottom)}
 nav button{border:0;background:none;min-height:64px;font-size:13px;font-weight:700;color:var(--mut);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
@@ -70,7 +76,7 @@ nav button.on{color:var(--signtext)}
 <header>
   <h1>國旅副駕</h1>
   <div class="center">
-    <select id="centerSel" aria-label="以哪裡為中心"></select>
+    <select id="centerSel" aria-label="現在看哪裡"></select>
     <button id="locBtn" type="button">重新定位</button>
   </div>
   <div class="where" id="whereTxt">還沒定位</div>
@@ -91,6 +97,13 @@ nav button.on{color:var(--signtext)}
 
 <section class="view on" id="v-saved">
   <h2>收藏的店 <span class="sub" id="savedCount"></span></h2>
+  <div class="chips" id="tripChips"></div>
+  <div id="tripNew" class="card" hidden>
+    <label for="tripName">新行程的名稱</label>
+    <input type="text" id="tripName" placeholder="例如：屏東兩天一夜" autocomplete="off">
+    <div class="btns"><button class="b go" id="tripCreate" type="button">建立</button><button class="b" id="tripCancel" type="button">取消</button></div>
+  </div>
+  <div class="btns" id="tripBar" style="margin:0 0 12px"></div>
   <div class="card" id="pasteCard">
     <button class="b go big" id="pasteBtn" type="button">貼上 Google 地圖連結</button>
     <p class="msg">在 Google 地圖按「分享」→「拷貝」，回來按這裡。iPhone 會再跳一個「貼上」，點它就好。</p>
@@ -104,6 +117,8 @@ nav button.on{color:var(--signtext)}
       <label for="cName">店名</label>
       <input type="text" id="cName">
       <p class="msg" id="cAddr"></p>
+      <label for="cTrip">放進行程</label>
+      <select class="in" id="cTrip"></select>
       <label class="chk"><input type="checkbox" id="cIndoor"> 室內，下雨也能去</label>
       <div class="btns">
         <button class="b go" id="cAdd" type="button">加入收藏</button>

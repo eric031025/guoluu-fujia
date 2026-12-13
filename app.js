@@ -3,12 +3,12 @@
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-const VERSION = 'v1.8';
+const VERSION = 'v1.9';
 
 // ---------- 儲存 ----------
 const KEY = 'guoluu.v1';
 const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
-const S = Object.assign({ places: [], home: null, tdxId: '', tdxSecret: '', radius: 1500, center: 'gps', gps: null, resolver: '' }, load());
+const S = Object.assign({ places: [], home: null, tdxId: '', tdxSecret: '', radius: 1500, center: 'gps', gps: null, resolver: '', trips: [], trip: 'all' }, load());
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
 const cacheGet = (k, maxAgeMs) => { try { const o = JSON.parse(localStorage.getItem(k)); return o && Date.now() - o.t < maxAgeMs ? o.v : null; } catch { return null; } };
 const cacheSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify({ t: Date.now(), v })); } catch {} };
@@ -25,27 +25,58 @@ const fmtDist = m => m < 1000 ? Math.round(m / 10) * 10 + ' m' : (m / 1000).toFi
 const navUrl = p => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(p.approx && p.note ? `${p.name} ${p.note}` : `${p.lat},${p.lon}`)}&travelmode=driving`;
 const infoUrl = p => p.url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.note ? `${p.name} ${p.note}` : p.name)}`;
 
-// ---------- 中心點 ----------
+// ---------- 行程 ----------
+const newId = pre => pre + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const tripOf = id => S.trips.find(t => t.id === id);
+// 目前行程裡的店；'all' 全部、'none' 未分組
+const tripPlaces = () => S.trip === 'all' ? S.places : S.places.filter(p => (p.trip || 'none') === S.trip);
+// 從地址抓縣市、鄉鎮：「302新竹縣竹北市…」→ 新竹縣、竹北市
+function areaOf(note) {
+  const m = String(note || '').replace(/^\d{3,6}\s*/, '').replace(/^台灣/, '').match(/^(\S{2}[縣市])(\S{1,4}?[鄉鎮市區])?/);
+  return m ? { county: m[1], town: m[2] || '' } : null;
+}
+
+// ---------- 現在看哪裡（我的位置，或某一間收藏的店） ----------
 function center() {
   if (S.center !== 'gps') {
     const p = S.places.find(x => x.id === S.center);
-    if (p) return { lat: p.lat, lon: p.lon, label: p.name };
+    if (p) return { lat: p.lat, lon: p.lon, label: p.name, place: p };
   }
   return S.gps ? { lat: S.gps.lat, lon: S.gps.lon, label: '我的位置' } : null;
 }
 function renderCenter() {
   const sel = $('#centerSel');
-  const opts = [['gps', '我的位置']].concat(S.places.slice().sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant')).map(p => [p.id, '目的地：' + p.name]));
-  sel.innerHTML = opts.map(([v, t]) => `<option value="${esc(v)}"${v === S.center ? ' selected' : ''}>${esc(t)}</option>`).join('');
-  const c = center();
-  $('#whereTxt').textContent = c ? `以「${c.label}」為中心 · ${c.lat.toFixed(4)}, ${c.lon.toFixed(4)}` : '還沒定位，按「重新定位」或選一間收藏的店';
+  const list = tripPlaces().slice();
+  const cur = S.places.find(p => p.id === S.center);
+  if (cur && !list.includes(cur)) list.push(cur);
+  list.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'));
+  const group = S.trip === 'all' ? '收藏的店' : S.trip === 'none' ? '未分組' : (tripOf(S.trip)?.name || '收藏的店');
+  sel.innerHTML = `<option value="gps"${S.center === 'gps' ? ' selected' : ''}>我的位置</option>` +
+    (list.length ? `<optgroup label="${esc(group)}">${list.map(p => `<option value="${esc(p.id)}"${p.id === S.center ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</optgroup>` : '');
+  const c = center(), w = $('#whereTxt');
+  $('#locBtn').textContent = c?.place ? '回到我的位置' : '重新定位';
+  if (!c) { w.textContent = '還沒定位，按「重新定位」或選一間收藏的店'; return; }
+  if (c.place) {
+    const a = areaOf(c.place.note);
+    const parts = [a ? a.county + a.town : '', S.gps ? '離你 ' + (c.place.approx ? '約 ' : '') + fmtDist(dist(S.gps, c.place)) : ''].filter(Boolean);
+    w.textContent = parts.join('・') || ' ';
+  } else w.textContent = S.gps.town ? '你在 ' + S.gps.town : '已定位';
+}
+// 定位後查出所在鄉鎮（OpenStreetMap），只為了顯示「你在 竹北市」
+async function whereAmI() {
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=14&accept-language=zh-TW&lat=${S.gps.lat}&lon=${S.gps.lon}`);
+    const a = (await r.json()).address || {};
+    const parts = [...new Set([a.county, a.city, a.town, a.suburb, a.city_district].filter(Boolean))].slice(0, 2);
+    if (parts.length) { S.gps.town = parts.join(''); save(); renderCenter(); }
+  } catch {}
 }
 function locate() {
   return new Promise(res => {
     if (!navigator.geolocation) { $('#whereTxt').textContent = '這個瀏覽器不能定位'; return res(null); }
     $('#whereTxt').textContent = '定位中…';
     navigator.geolocation.getCurrentPosition(
-      p => { S.gps = { lat: p.coords.latitude, lon: p.coords.longitude, t: Date.now() }; save(); refresh(); res(S.gps); },
+      p => { S.gps = { lat: p.coords.latitude, lon: p.coords.longitude, t: Date.now() }; save(); refresh(); whereAmI(); res(S.gps); },
       e => { $('#whereTxt').textContent = '定位失敗：' + (e.code === 1 ? '沒有給定位權限' : e.message); res(null); },
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
   });
@@ -61,13 +92,28 @@ function parseCoord(s) {
 function addPlace(p) {
   const dup = S.places.find(x => x.name === p.name && Math.abs(x.lat - p.lat) < 1e-4 && Math.abs(x.lon - p.lon) < 1e-4);
   if (dup) return false;
-  S.places.push(Object.assign({ id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), added: Date.now(), indoor: false, url: '' }, p));
+  S.places.push(Object.assign({ id: newId('p'), added: Date.now(), indoor: false, url: '', trip: S.trip === 'all' || S.trip === 'none' ? null : S.trip }, p));
   save(); return true;
 }
+let openId = null;
+const tripOptions = sel => `<option value="none"${!sel ? ' selected' : ''}>未分組</option>` + S.trips.map(t => `<option value="${esc(t.id)}"${t.id === sel ? ' selected' : ''}>${esc(t.name)}</option>`).join('');
+function renderTrips() {
+  const none = S.places.filter(p => !p.trip).length;
+  if (S.trip !== 'all' && S.trip !== 'none' && !tripOf(S.trip)) S.trip = 'all';
+  const chips = [['all', '全部']].concat(S.trips.map(t => [t.id, t.name]));
+  if (none && S.trips.length) chips.push(['none', '未分組']);
+  $('#tripChips').innerHTML = chips.map(([id, n]) => `<button class="chip${S.trip === id ? ' on' : ''}" type="button" data-trip="${esc(id)}">${esc(n)}</button>`).join('') +
+    '<button class="chip add" type="button" data-trip="+">＋新行程</button>';
+  const t = tripOf(S.trip), bar = [];
+  if (t) bar.push(`<button class="b" type="button" data-tact="rename">改名稱</button>`, `<button class="b" type="button" data-tact="del">刪除行程</button>`);
+  if (none && (S.trip === 'all' || S.trip === 'none')) bar.push(`<button class="b" type="button" data-tact="auto">依縣市自動分組（${none} 間未分組）</button>`);
+  $('#tripBar').innerHTML = bar.join('');
+}
 function renderSaved() {
-  const c = center(), list = S.places.map(p => ({ p, d: c ? dist(c, p) : null }));
+  renderTrips();
+  const c = center(), mine = tripPlaces(), list = mine.map(p => ({ p, d: c ? dist(c, p) : null }));
   list.sort((a, b) => (a.d ?? 1e12) - (b.d ?? 1e12) || b.p.added - a.p.added);
-  $('#savedCount').textContent = S.places.length ? `${S.places.length} 間` : '';
+  $('#savedCount').textContent = mine.length ? `${mine.length} 間` : '';
   $('#savedList').innerHTML = list.length ? list.map(({ p, d }) => `
     <div class="card"><div class="row">
       <div class="grow"><div class="name">${esc(p.name)}${p.indoor ? '<span class="tag">室內</span>' : ''}</div>
@@ -76,20 +122,72 @@ function renderSaved() {
     </div>
     <div class="btns">
       <a class="b go" href="${esc(navUrl(p))}" target="_blank" rel="noopener">導航</a>
+      <button class="b" type="button" data-act="more" data-id="${esc(p.id)}">${openId === p.id ? '收起' : '⋯ 更多'}</button>
+    </div>
+    ${openId === p.id ? `<div class="more"><div class="btns">
       <a class="b" href="${esc(infoUrl(p))}" target="_blank" rel="noopener">看營業時間</a>
-      <button class="b" type="button" data-act="center" data-id="${esc(p.id)}">設為中心</button>
+      <button class="b" type="button" data-act="center" data-id="${esc(p.id)}">設為目的地</button>
       <button class="b" type="button" data-act="indoor" data-id="${esc(p.id)}">${p.indoor ? '取消室內' : '標成室內'}</button>
       <button class="b" type="button" data-act="del" data-id="${esc(p.id)}">刪除</button>
-    </div></div>`).join('') : '<div class="empty">還沒有收藏。下面可以一間一間加，或直接匯入 Google 地圖存過的地點。</div>';
+    </div>
+    <label for="mv-${esc(p.id)}">移到行程</label>
+    <select class="in" id="mv-${esc(p.id)}" data-move="${esc(p.id)}">${tripOptions(p.trip)}</select></div>` : ''}
+    </div>`).join('') : `<div class="empty">${S.trip === 'all' ? '還沒有收藏。在 Google 地圖按「分享」→「拷貝」，回來按上面的貼上。' : '這個行程還沒有店。貼上連結時選這個行程，或從別的店的「更多」移過來。'}</div>`;
 }
 $('#savedList').addEventListener('click', e => {
   const b = e.target.closest('button[data-act]'); if (!b) return;
   const p = S.places.find(x => x.id === b.dataset.id); if (!p) return;
-  if (b.dataset.act === 'center') { S.center = p.id; save(); refresh(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+  if (b.dataset.act === 'more') { openId = openId === p.id ? null : p.id; renderSaved(); }
+  if (b.dataset.act === 'center') { S.center = p.id; openId = null; save(); refresh(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
   if (b.dataset.act === 'indoor') { p.indoor = !p.indoor; save(); renderSaved(); }
   if (b.dataset.act === 'del') {
-    if (b.dataset.sure) { S.places = S.places.filter(x => x !== p); if (S.center === p.id) S.center = 'gps'; save(); refresh(); }
+    if (b.dataset.sure) { S.places = S.places.filter(x => x !== p); if (S.center === p.id) S.center = 'gps'; openId = null; save(); refresh(); }
     else { b.dataset.sure = 1; b.textContent = '再按一次確定刪除'; b.style.color = 'var(--bad)'; }
+  }
+});
+$('#savedList').addEventListener('change', e => {
+  const sel = e.target.closest('select[data-move]'); if (!sel) return;
+  const p = S.places.find(x => x.id === sel.dataset.move); if (!p) return;
+  p.trip = sel.value === 'none' ? null : sel.value; openId = null; save(); refresh();
+});
+$('#tripChips').addEventListener('click', e => {
+  const b = e.target.closest('button[data-trip]'); if (!b) return;
+  if (b.dataset.trip === '+') { $('#tripNew').hidden = false; $('#tripName').focus(); return; }
+  S.trip = b.dataset.trip; openId = null;
+  // 換行程時，如果目前看的店不在這個行程，就回到我的位置
+  const cur = S.places.find(p => p.id === S.center);
+  if (cur && S.trip !== 'all' && (cur.trip || 'none') !== S.trip) S.center = 'gps';
+  save(); refresh();
+});
+$('#tripCreate').addEventListener('click', () => {
+  const n = $('#tripName').value.trim(); if (!n) return $('#tripName').focus();
+  const t = { id: newId('t'), name: n }; S.trips.push(t); S.trip = t.id;
+  $('#tripName').value = ''; $('#tripNew').hidden = true; save(); refresh();
+});
+$('#tripCancel').addEventListener('click', () => { $('#tripName').value = ''; $('#tripNew').hidden = true; });
+$('#tripBar').addEventListener('click', e => {
+  const b = e.target.closest('button[data-tact]'); if (!b) return;
+  const t = tripOf(S.trip);
+  if (b.dataset.tact === 'rename' && t) {
+    const row = $('#tripBar');
+    row.innerHTML = `<input type="text" id="tripRename" value="${esc(t.name)}" style="flex:1 1 200px"><button class="b go" type="button" data-tact="renameOk">儲存</button>`;
+    $('#tripRename').focus();
+  }
+  if (b.dataset.tact === 'renameOk' && t) { const n = $('#tripRename').value.trim(); if (n) t.name = n; save(); refresh(); }
+  if (b.dataset.tact === 'del' && t) {
+    if (b.dataset.sure) { S.places.forEach(p => { if (p.trip === t.id) p.trip = null; }); S.trips = S.trips.filter(x => x !== t); S.trip = 'all'; save(); refresh(); }
+    else { b.dataset.sure = 1; b.textContent = '再按一次確定（店會變回未分組）'; b.style.color = 'var(--bad)'; }
+  }
+  if (b.dataset.tact === 'auto') {
+    let n = 0;
+    for (const p of S.places.filter(p => !p.trip)) {
+      const a = areaOf(p.note); if (!a) continue;
+      const name = a.county.replace(/[縣市]$/, '');
+      let tr = S.trips.find(x => x.name === name);
+      if (!tr) { tr = { id: newId('t'), name }; S.trips.push(tr); }
+      p.trip = tr.id; n++;
+    }
+    save(); refresh();
   }
 });
 const addMsg = t => $('#addMsg').textContent = t;
@@ -146,13 +244,14 @@ async function resolveLink(text) {
 function showConfirm(p) {
   pending = p;
   $('#cName').value = p.name || '';
-  $('#cAddr').textContent = (p.address ? p.address + ' · ' : '') + `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}` + (p.via === 'geocode' ? '（位置是用地址推算的，距離會標「約」；導航會直接用店名和地址，停在正確門口）' : '');
+  $('#cAddr').textContent = (p.address || '') + (p.via === 'geocode' ? '（位置是用地址推算的，距離會標「約」；導航會直接用店名和地址，停在正確門口）' : '');
   // 推算位置的店：打開 Google 地圖的店家頁面確認，而不是顯示推算出來的點
   $('#cCheck').href = p.via === 'geocode'
     ? (p.url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${p.name || ''} ${p.address || ''}`)}`)
     : `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lon}`;
   $('#cCheck').textContent = p.via === 'geocode' ? '在 Google 地圖看這間店' : '在地圖上確認位置';
   $('#cIndoor').checked = false;
+  $('#cTrip').innerHTML = tripOptions(S.trip === 'all' || S.trip === 'none' ? null : S.trip);
   $('#confirmBox').hidden = false; pasteMsg('');
   if (!p.name) $('#cName').focus();
 }
@@ -170,7 +269,7 @@ $('#cCancel').addEventListener('click', () => { pending = null; $('#confirmBox')
 $('#cAdd').addEventListener('click', () => {
   if (!pending) return;
   const name = $('#cName').value.trim(); if (!name) return $('#cName').focus();
-  const ok = addPlace({ name, lat: pending.lat, lon: pending.lon, url: pending.url || '', note: pending.address || '', approx: pending.via === 'geocode', indoor: $('#cIndoor').checked });
+  const ok = addPlace({ name, lat: pending.lat, lon: pending.lon, url: pending.url || '', note: pending.address || '', approx: pending.via === 'geocode', indoor: $('#cIndoor').checked, trip: $('#cTrip').value === 'none' ? null : $('#cTrip').value });
   pending = null; $('#confirmBox').hidden = true; $('#pasteInput').value = '';
   pasteMsg(ok ? `已加入「${name}」` : '這間已經在收藏裡了'); refresh();
 });
@@ -263,7 +362,7 @@ async function loadWx() {
     box.innerHTML = `<div class="card"><div class="sub">${esc(c.label)} · 現在 ${esc(hrs[0].temp)}° ${esc(hrs[0].w)}</div><div class="big-sum">${esc(sum)}</div></div>
       <div class="card"><div class="sub" style="margin-bottom:8px">逐時降雨機率</div><div class="hours">${hrs.map(x => `
         <div class="hr"><span>${esc(x.t)}</span><span class="rb"><i style="width:${x.p}%"></i></span><span>${esc(x.p)}%</span><span>${esc(x.temp)}°</span></div>`).join('')}</div></div>`;
-    const indoor = S.places.filter(p => p.indoor).map(p => ({ p, d: dist(c, p) })).sort((a, b) => a.d - b.d).slice(0, 5);
+    const indoor = tripPlaces().filter(p => p.indoor).map(p => ({ p, d: dist(c, p) })).sort((a, b) => a.d - b.d).slice(0, 5);
     $('#rainPlan').innerHTML = maxP >= 30 ? `<h2 style="margin-top:20px">雨天備案</h2>` + (indoor.length ? indoor.map(({ p, d }) => `
       <div class="card"><div class="row"><div class="grow name">${esc(p.name)}</div><div class="dist">${fmtDist(d)}</div></div>
       <div class="btns"><a class="b go" href="${esc(navUrl(p))}" target="_blank" rel="noopener">導航</a></div></div>`).join('')
@@ -276,7 +375,7 @@ async function loadWx() {
 const homeUrl = c => `https://www.google.com/maps/dir/?api=1${S.center !== 'gps' && c ? `&origin=${c.lat},${c.lon}` : ''}&destination=${S.home.lat},${S.home.lon}&travelmode=driving`;
 function renderHome() {
   const c = center(), card = $('#homeCard');
-  $('#homeTxt').textContent = S.home ? `目前：${S.home.lat.toFixed(4)}, ${S.home.lon.toFixed(4)}` : '還沒設定';
+  $('#homeTxt').textContent = S.home ? '已設定' : '還沒設定';
   if (!S.home) { card.innerHTML = '<div class="empty">先到「設定」把家的位置存起來</div>'; return; }
   const d = c ? dist(c, S.home) : null;
   card.innerHTML = `${d != null ? `<div class="sub">從「${esc(c.label)}」直線距離</div><div class="big-sum">${fmtDist(d)}</div>` : ''}
@@ -304,11 +403,11 @@ $('#tdxSave').addEventListener('click', () => {
 $('#homeHere').addEventListener('click', async () => { const g = await locate(); if (g) { S.home = { lat: g.lat, lon: g.lon }; save(); renderHome(); } });
 $('#homeSave').addEventListener('click', () => { const c = parseCoord($('#homeCoord').value); if (!c) { $('#homeTxt').textContent = '座標格式要像 24.83,121.01'; return; } S.home = c; save(); renderHome(); });
 $('#bkCopy').addEventListener('click', async () => {
-  const t = JSON.stringify({ places: S.places, home: S.home, radius: S.radius });
+  const t = JSON.stringify({ places: S.places, trips: S.trips, home: S.home, radius: S.radius });
   try { await navigator.clipboard.writeText(t); $('#bkMsg').textContent = '已複製，貼到備忘錄存起來'; } catch { $('#bkText').value = t; $('#bkMsg').textContent = '無法自動複製，備份已放在上面的框裡'; }
 });
 $('#bkLoad').addEventListener('click', () => {
-  try { const j = JSON.parse($('#bkText').value); let n = 0; for (const p of j.places || []) if (p.name && p.lat && p.lon && addPlace(p)) n++; if (j.home) S.home = j.home; save(); refresh(); $('#bkMsg').textContent = `還原了 ${n} 間收藏`; }
+  try { const j = JSON.parse($('#bkText').value); let n = 0; for (const p of j.places || []) if (p.name && p.lat && p.lon && addPlace(p)) n++; if (j.home) S.home = j.home; for (const t of j.trips || []) if (!tripOf(t.id)) S.trips.push(t); save(); refresh(); $('#bkMsg').textContent = `還原了 ${n} 間收藏`; }
   catch { $('#bkMsg').textContent = '備份格式不對'; }
 });
 
@@ -324,16 +423,16 @@ function show(v) {
 }
 document.querySelector('nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) show(b.dataset.v); });
 $('#centerSel').addEventListener('change', e => { S.center = e.target.value; save(); refresh(); });
-$('#locBtn').addEventListener('click', () => { S.center = 'gps'; save(); locate(); });
+$('#locBtn').addEventListener('click', () => { const back = S.center !== 'gps'; S.center = 'gps'; save(); if (back && S.gps) refresh(); else locate(); });
 
 function refresh() {
   renderCenter(); renderSaved(); renderHome();
-  $('#parkList').innerHTML = ''; $('#parkMsg').textContent = center() ? `以「${center().label}」為中心，半徑 ${fmtDist(S.radius)}` : '';
+  $('#parkList').innerHTML = ''; $('#parkMsg').textContent = '';
   wxFor = ''; if (view === 'wx') loadWx();
 }
 
 fillSettings(); refresh();
 $('#ver').textContent = VERSION;
-if (!S.gps || Date.now() - S.gps.t > 10 * 60e3) locate();
+if (!S.gps || Date.now() - S.gps.t > 10 * 60e3) locate(); else if (!S.gps.town) whereAmI();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 }

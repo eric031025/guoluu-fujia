@@ -3,7 +3,7 @@
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-const VERSION = 'v1.5';
+const VERSION = 'v1.6';
 
 // ---------- 儲存 ----------
 const KEY = 'guoluu.v1';
@@ -217,39 +217,25 @@ async function findParking() {
   if (!c) { msg.textContent = '先定位，或在上面選一間收藏的店當中心'; return; }
   msg.textContent = '讀取中…'; box.innerHTML = '';
   try {
-    const tok = await tdxToken(), lots = [], avail = new Map();
+    const tok = await tdxToken(), lots = [];
     for (const city of nearCities(c)) {
       let parks = cacheGet('guoluu.cp.' + city, 24 * 3600e3);
       if (!parks) {
-        parks = (await tdxGet('CarPark/City/' + city, tok)).map(p => ({ id: p.CarParkID, n: zh(p.CarParkName), lat: p.CarParkPosition?.PositionLat, lon: p.CarParkPosition?.PositionLon, a: p.Address || '', f: p.FareDescription || '' })).filter(p => p.lat && p.lon);
+        parks = (await tdxGet('CarPark/City/' + city, tok)).map(p => ({ id: p.CarParkID, n: zh(p.CarParkName), lat: p.CarParkPosition?.PositionLat, lon: p.CarParkPosition?.PositionLon, a: p.Address || '' })).filter(p => p.lat && p.lon);
         cacheSet('guoluu.cp.' + city, parks);
       }
-      const near = parks.map(p => ({ ...p, city, d: dist(c, p) })).filter(p => p.d <= S.radius);
-      if (!near.length) continue;
-      lots.push(...near);
-      for (const a of await tdxGet('ParkingAvailability/City/' + city, tok)) avail.set(city + a.CarParkID, a);
+      lots.push(...parks.map(p => ({ ...p, d: dist(c, p) })).filter(p => p.d <= S.radius));
     }
     lots.sort((a, b) => a.d - b.d);
-    const rows = lots.slice(0, 30).map(p => {
-      const a = avail.get(p.city + p.id), tot = a?.TotalSpaces, av = a?.AvailableSpaces;
-      const live = a && av >= 0 && tot > 0, closed = a && a.ServiceStatus === 0;
-      const ratio = live ? av / tot : null, col = ratio == null ? 'var(--mut)' : ratio > .2 ? 'var(--ok)' : ratio > .05 ? 'var(--warn)' : 'var(--bad)';
-      return { p, live, av, tot, ratio, col, closed };
-    });
-    rows.sort((x, y) => (y.live && y.av > 0) - (x.live && x.av > 0) || x.p.d - y.p.d);
-    const liveN = rows.filter(r => r.live).length;
-    msg.textContent = lots.length
-      ? `半徑 ${fmtDist(S.radius)} 內 ${lots.length} 個停車場，其中 ${liveN} 個有即時車位` + (liveN ? ' · 有空位的排前面' : '（這一區的停車場多半沒有回報即時車位）')
-      : `半徑 ${fmtDist(S.radius)} 內找不到有登錄的停車場，可以到設定把半徑調大`;
-    box.innerHTML = rows.map(({ p, live, av, tot, ratio, col, closed }) => `
-      <div class="card park"><div class="row">
-        <div class="grow"><div class="name">${esc(p.n)}</div><div class="sub">${esc(fmtDist(p.d))} · ${esc(p.a)}</div></div>
-        <div class="num" style="color:${col}">${closed ? '休' : live ? esc(av) : '—'}<small>${closed ? '未營業' : live ? '剩 / ' + esc(tot) : '沒有即時資料'}</small></div>
+    msg.textContent = lots.length ? `半徑 ${fmtDist(S.radius)} 內 ${lots.length} 個停車場，近的排前面` : `半徑 ${fmtDist(S.radius)} 內找不到停車場，可以到設定把半徑調大`;
+    // 導航用「停車場名稱＋地址」交給 Google 找，才會停在停車場入口，而不是政府資料裡的座標點
+    const parkNav = p => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${p.n} ${p.a}`.trim())}&travelmode=driving`;
+    box.innerHTML = lots.slice(0, 30).map(p => `
+      <div class="card"><div class="row">
+        <div class="grow"><div class="name">${esc(p.n)}</div><div class="sub">${esc(p.a)}</div></div>
+        <div class="dist">${fmtDist(p.d)}</div>
       </div>
-      ${live ? `<div class="bar"><i style="width:${Math.max(3, Math.round(ratio * 100))}%;background:${col}"></i></div>` : ''}
-      ${p.f ? `<div class="sub" style="margin-top:8px">收費（政府資料，可能沒更新）：${esc(p.f.slice(0, 90))}${p.f.length > 90 ? '…' : ''}</div>` : ''}
-      <div class="btns"><a class="b go" href="${esc(navUrl(p))}" target="_blank" rel="noopener">導航到這裡</a>
-        <a class="b" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.n + ' ' + p.a)}" target="_blank" rel="noopener">看現場價格／評論</a></div></div>`).join('');
+      <div class="btns"><a class="b go" href="${esc(parkNav(p))}" target="_blank" rel="noopener">導航到這裡</a></div></div>`).join('');
   } catch (e) {
     msg.innerHTML = `<span class="err">${esc(e.message === 'Failed to fetch' ? '連不上停車資料，可能沒網路，或瀏覽器擋了這個請求' : e.message)}</span>`;
   }
@@ -329,6 +315,7 @@ function show(v) {
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
   if (v === 'wx') loadWx();
+  if (v === 'park' && !$('#parkList').innerHTML.trim()) findParking();
   window.scrollTo(0, 0);
 }
 document.querySelector('nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) show(b.dataset.v); });

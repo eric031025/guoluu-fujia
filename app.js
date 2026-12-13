@@ -3,6 +3,8 @@
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
+const VERSION = 'v1.4';
+
 // ---------- 儲存 ----------
 const KEY = 'guoluu.v1';
 const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
@@ -336,6 +338,7 @@ function refresh() {
 }
 
 fillSettings(); refresh();
+$('#ver').textContent = VERSION;
 if (!S.gps || Date.now() - S.gps.t > 10 * 60e3) locate();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 }

@@ -6,7 +6,7 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 // ---------- 儲存 ----------
 const KEY = 'guoluu.v1';
 const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
-const S = Object.assign({ places: [], home: null, tdxId: '', tdxSecret: '', radius: 1500, center: 'gps', gps: null }, load());
+const S = Object.assign({ places: [], home: null, tdxId: '', tdxSecret: '', radius: 1500, center: 'gps', gps: null, resolver: '' }, load());
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
 const cacheGet = (k, maxAgeMs) => { try { const o = JSON.parse(localStorage.getItem(k)); return o && Date.now() - o.t < maxAgeMs ? o.v : null; } catch { return null; } };
 const cacheSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify({ t: Date.now(), v })); } catch {} };
@@ -117,6 +117,57 @@ $('#addSearch').addEventListener('click', async () => {
     clearForm(); addMsg('已加入，位置是：' + hit.display_name.split(',').slice(0, 3).join(',') + '（不對的話刪掉重加）'); refresh();
   } catch { addMsg('搜尋失敗，可能沒有網路'); }
 });
+// ---------- 貼上 Google 地圖連結 ----------
+const pasteMsg = (t, bad) => { const m = $('#pasteMsg'); m.textContent = t; m.classList.toggle('err', !!bad); };
+let pending = null;
+function splitShare(text) {
+  // Google 地圖分享出來的文字常是「店名\n連結」，也可能只有連結
+  const url = (text.match(/https?:\/\/\S+/) || [])[0];
+  const before = url ? text.slice(0, text.indexOf(url)).trim().split('\n').filter(Boolean).pop() || '' : '';
+  return { url, hint: before.replace(/[「」"]/g, '').trim() };
+}
+async function resolveLink(text) {
+  const { url, hint } = splitShare(text || '');
+  if (!url) return pasteMsg('剪貼簿裡沒有網址。先到 Google 地圖按「分享」→「拷貝」。', true);
+  const local = parseCoord(url);
+  if (local && !/goo\.gl/.test(url)) return showConfirm({ name: hint || (decodeURIComponent(url).match(/\/place\/([^/@?]+)/) || [])[1]?.replace(/\+/g, ' ') || '', lat: local.lat, lon: local.lon, url });
+  if (!S.resolver) return pasteMsg('還沒設定連結解析服務：到「設定」貼上你的 Worker 網址。', true);
+  pasteMsg('解析中…');
+  try {
+    const r = await fetch(S.resolver.replace(/\/+$/, '') + '/?url=' + encodeURIComponent(url));
+    const j = await r.json();
+    if (!r.ok || j.lat == null) return pasteMsg((j.error || '解析失敗') + (j.name ? `（店名：${j.name}）` : ''), true);
+    showConfirm({ ...j, name: j.name || hint, url: j.url || url });
+  } catch { pasteMsg('連不上解析服務，檢查網路或「設定」裡的 Worker 網址。', true); }
+}
+function showConfirm(p) {
+  pending = p;
+  $('#cName').value = p.name || '';
+  $('#cAddr').textContent = (p.address ? p.address + ' · ' : '') + `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}` + (p.via === 'geocode' ? '（位置是用地址推算的，建議確認一下）' : '');
+  $('#cCheck').href = `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lon}`;
+  $('#cIndoor').checked = false;
+  $('#confirmBox').hidden = false; pasteMsg('');
+  if (!p.name) $('#cName').focus();
+}
+$('#pasteBtn').addEventListener('click', async () => {
+  try {
+    const t = await navigator.clipboard.readText();
+    await resolveLink(t);
+  } catch {
+    $('#pasteManual').hidden = false; $('#pasteInput').focus();
+    pasteMsg('讀不到剪貼簿，請把連結貼在下面的框裡。');
+  }
+});
+$('#pasteGo').addEventListener('click', () => resolveLink($('#pasteInput').value));
+$('#cCancel').addEventListener('click', () => { pending = null; $('#confirmBox').hidden = true; });
+$('#cAdd').addEventListener('click', () => {
+  if (!pending) return;
+  const name = $('#cName').value.trim(); if (!name) return $('#cName').focus();
+  const ok = addPlace({ name, lat: pending.lat, lon: pending.lon, url: pending.url || '', note: pending.address || '', indoor: $('#cIndoor').checked });
+  pending = null; $('#confirmBox').hidden = true; $('#pasteInput').value = '';
+  pasteMsg(ok ? `已加入「${name}」` : '這間已經在收藏裡了'); refresh();
+});
+
 $('#importFile').addEventListener('change', async e => {
   const file = e.target.files[0]; if (!file) return;
   try {
@@ -234,7 +285,15 @@ function renderHome() {
 
 // ---------- 設定 ----------
 const setMsg = t => $('#setMsg').textContent = t;
-function fillSettings() { $('#tdxId').value = S.tdxId; $('#tdxSecret').value = S.tdxSecret; $('#radius').value = S.radius; }
+function fillSettings() { $('#tdxId').value = S.tdxId; $('#tdxSecret').value = S.tdxSecret; $('#radius').value = S.radius; $('#resolver').value = S.resolver; }
+$('#resolverSave').addEventListener('click', async () => {
+  let v = $('#resolver').value.trim(); if (v && !/^https?:\/\//.test(v)) v = 'https://' + v;
+  S.resolver = v.replace(/\/+$/, ''); save(); fillSettings();
+  if (!S.resolver) return $('#resolverMsg').textContent = '已清除';
+  $('#resolverMsg').textContent = '測試連線中…';
+  try { const r = await fetch(S.resolver + '/?url=' + encodeURIComponent('https://example.com')); $('#resolverMsg').textContent = r.status === 400 ? '已儲存，連線正常 ✓' : `已儲存，但回應怪怪的（${r.status}）`; }
+  catch { $('#resolverMsg').textContent = '已儲存，但連不上：檢查網址，或 Worker 裡的 ALLOWED_ORIGINS'; }
+});
 $('#tdxSave').addEventListener('click', () => {
   S.tdxId = $('#tdxId').value.trim(); S.tdxSecret = $('#tdxSecret').value.trim();
   S.radius = Math.min(5000, Math.max(200, +$('#radius').value || 1500));

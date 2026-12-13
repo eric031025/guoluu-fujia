@@ -54,6 +54,8 @@ label{display:block;font-size:14px;font-weight:700;margin:10px 0 4px}
 input[type=text],input[type=number],input[type=password],textarea{width:100%;font-size:16px;padding:12px;border:1px solid var(--bd);border-radius:12px;background:var(--bg)}
 .chk{display:flex;gap:8px;align-items:center;font-weight:400;margin-top:10px}
 .chk input{width:22px;height:22px}
+summary{cursor:pointer;min-height:44px;display:flex;align-items:center}
+[hidden]{display:none!important}
 
 nav{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--bd);display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding-bottom:env(safe-area-inset-bottom)}
 nav button{border:0;background:none;min-height:64px;font-size:13px;font-weight:700;color:var(--mut);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
@@ -89,9 +91,30 @@ nav button.on{color:var(--signtext)}
 
 <section class="view on" id="v-saved">
   <h2>收藏的店 <span class="sub" id="savedCount"></span></h2>
+  <div class="card" id="pasteCard">
+    <button class="b go big" id="pasteBtn" type="button">貼上 Google 地圖連結</button>
+    <p class="msg">在 Google 地圖按「分享」→「拷貝」，回來按這裡。iPhone 會再跳一個「貼上」，點它就好。</p>
+    <div id="pasteManual" hidden>
+      <label for="pasteInput">或把連結貼在這裡</label>
+      <input type="text" id="pasteInput" placeholder="https://maps.app.goo.gl/…" autocomplete="off">
+      <div class="btns"><button class="b go" id="pasteGo" type="button">解析</button></div>
+    </div>
+    <p class="msg" id="pasteMsg"></p>
+    <div id="confirmBox" hidden>
+      <label for="cName">店名</label>
+      <input type="text" id="cName">
+      <p class="msg" id="cAddr"></p>
+      <label class="chk"><input type="checkbox" id="cIndoor"> 室內，下雨也能去</label>
+      <div class="btns">
+        <button class="b go" id="cAdd" type="button">加入收藏</button>
+        <a class="b" id="cCheck" href="#" target="_blank" rel="noopener">在地圖上確認位置</a>
+        <button class="b" id="cCancel" type="button">取消</button>
+      </div>
+    </div>
+  </div>
   <div id="savedList"></div>
-  <div class="card">
-    <div class="name">新增一間</div>
+  <details class="card">
+    <summary class="name">其他新增方式</summary>
     <label for="pName">名稱</label>
     <input type="text" id="pName" placeholder="例如：阿婆粿仔湯">
     <label for="pLink">Google 地圖連結或座標（選填）</label>
@@ -103,7 +126,7 @@ nav button.on{color:var(--signtext)}
       <button class="b" id="addSearch" type="button">用名稱搜尋位置</button>
     </div>
     <p class="msg" id="addMsg"></p>
-  </div>
+  </details>
   <div class="card">
     <div class="name">從 Google 匯出檔匯入</div>
     <p class="msg">在 Google Takeout 只勾「地圖（你的地點）」，把裡面的「已儲存的地點.json」選進來。</p>
@@ -143,6 +166,14 @@ nav button.on{color:var(--signtext)}
     <label for="homeCoord">或輸入座標</label>
     <input type="text" id="homeCoord" placeholder="24.83,121.01">
     <div class="btns"><button class="b" id="homeSave" type="button">儲存座標</button></div>
+  </div>
+  <div class="card">
+    <div class="name">連結解析服務</div>
+    <p class="msg">你部署好的 Cloudflare Worker 網址，用來把 Google 地圖的短網址轉成店名和位置。</p>
+    <label for="resolver">Worker 網址</label>
+    <input type="text" id="resolver" placeholder="https://guoluu-resolve.你的帳號.workers.dev" autocomplete="off">
+    <div class="btns"><button class="b go" id="resolverSave" type="button">儲存</button></div>
+    <p class="msg" id="resolverMsg"></p>
   </div>
   <div class="card">
     <div class="name">TDX 停車資料金鑰</div>

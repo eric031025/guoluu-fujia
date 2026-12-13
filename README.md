@@ -25,6 +25,20 @@ PWA 需要 https 才能定位，GitHub Pages 免費又有 https：
 
 用 Claude Code 的話，直接說「幫我把這個資料夾推到新的 GitHub repo 並開啟 Pages」即可。
 
+## 連結解析服務（v1.1，貼上 Google 地圖連結用）
+
+iPhone 分享出來的是 `maps.app.goo.gl` 短網址，網頁 App 自己展開不了，所以交給一個 Cloudflare Worker（免費額度每天 10 萬次）：
+
+1. 先把 `worker.js` 跟其他檔案一起上傳到 GitHub。
+2. Safari 打開 `https://raw.githubusercontent.com/eric031025/guoluu-fujia/main/worker.js` → 長按 → 全選 → 拷貝。
+3. Cloudflare 後台 → Workers & Pages → Create → Create Worker → 名稱填 `guoluu-resolve` → Deploy。
+4. 按 Edit code → 把原本的程式全部刪掉、貼上剛剛拷貝的內容 → Deploy。
+5. 拷貝 Worker 的網址（`https://guoluu-resolve.<帳號>.workers.dev`）→ App → 設定 → 連結解析服務 → 貼上 → 儲存，看到「連線正常 ✓」就完成。
+
+`worker.js` 最上面的 `ALLOWED_ORIGINS` 只允許你的 GitHub Pages 網站呼叫；換網址的話要一起改。
+
+解析順序：網址裡的座標 → Google 頁面內容裡的座標 → 用地址查 OpenStreetMap（這種會標示「建議確認一下」）。
+
 ## TDX 金鑰（停車用）
 
 1. 到 https://tdx.transportdata.tw/ 註冊會員（免費）。
@@ -50,7 +64,7 @@ PWA 需要 https 才能定位，GitHub Pages 免費又有 https：
 ## 下一版候選
 
 - 票夾：訂房確認、門票截圖存在手機（IndexedDB），沒網路也打得開。
-- iOS 捷徑：在 Google 地圖按分享 → 直接把店加進收藏（解決短網址問題）。
+- 原生 iOS App：在 Google 地圖分享選單直接選國旅副駕（PWA 做不到）。
 - 店休檢查：接 Google Places API，出發前一次檢查所有目的地今天有沒有開。
 - 收假回程建議：用高公局歷史旅行時間，提醒幾點前出發比較不塞。
 
@@ -60,6 +74,7 @@ PWA 需要 https 才能定位，GitHub Pages 免費又有 https：
 index.html            畫面與樣式
 app.js                全部邏輯
 sw.js                 Service Worker（只快取 App 本身，API 不快取）
+worker.js             Cloudflare Worker：Google 地圖連結解析（不用放進 GitHub Pages 也能用，但放著方便拷貝）
 manifest.webmanifest  PWA 設定
 icon-*.png            App 圖示
 ```

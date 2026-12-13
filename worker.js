@@ -46,9 +46,11 @@ export default {
         for (const q of candidates(out)) {
           const g = await geocode(q);
           if (g) { Object.assign(out, g, { via: 'geocode', matched: q }); break; }
+          await new Promise(r => setTimeout(r, 1100)); // OpenStreetMap 規定每秒最多查一次
         }
       }
       out.chain = chain;
+      delete out.addr;
 
       if (out.lat == null) return reply({ ...out, error: '找不到這個地點的座標' }, 422);
       return reply(out);
@@ -68,17 +70,23 @@ function unwrap(s) {
   return s;
 }
 
-// 地址常常查不到門牌，就一路放寬：完整地址 → 去掉郵遞區號 → 只到路名 → 店名＋鄉鎮
+// 拆台灣地址：郵遞區號 + 縣市 + 鄉鎮市區 + 村里 + 路街(段) + 巷弄號，剩下的通常是店名
+function parseAddr(t) {
+  const m = String(t).trim().match(/^(\d{3,6})?\s*(?:台灣)?(\S{2}[縣市])(\S{1,4}?[鄉鎮市區])(\S{1,4}?[村里])?(\S+?(?:大道|[路街道])(?:\S{1,2}段)?)(\S*?號(?:之\d+)?(?:\S*?樓)?)?\s*(.*)$/);
+  if (!m) return null;
+  const [, , county, town, village = '', road, no = '', rest = ''] = m;
+  return { county, town, village, road, no, rest: rest.trim(), full: county + town + village + road + no };
+}
+
+// 一路放寬：門牌 → 路名 → 店名＋鄉鎮 → 店名（OpenStreetMap 用「逗號分層」的寫法比較好查）
 function candidates(o) {
-  const list = [];
-  const addr = (o.address || '').replace(/^\d{3,6}\s*/, '').replace(/^台灣/, '').trim();
-  if (addr) {
-    list.push(addr);
-    const road = addr.replace(/\d+(之\d+)?號.*$/, '').replace(/\d+巷.*$/, '').replace(/[\d\s]+$/, '');
-    if (road && road !== addr) list.push(road);
-  }
-  const town = (addr.match(/^(.{2,3}[縣市])?(.{1,4}?[鄉鎮市區])/) || [])[0] || '';
-  if (o.name) { if (town) list.push(town + ' ' + o.name); list.push(o.name); }
+  const a = o.addr, list = [];
+  if (a) {
+    if (a.no) list.push(`${a.road}${a.no.replace(/樓.*$/, '')}, ${a.town}, ${a.county}`);
+    list.push(`${a.road}, ${a.town}, ${a.county}`);
+    if (o.name) list.push(`${o.name}, ${a.town}, ${a.county}`);
+  } else if (o.address) list.push(o.address.replace(/^\d{3,6}\s*/, ''));
+  if (o.name) list.push(o.name);
   return [...new Set(list)];
 }
 
@@ -105,8 +113,12 @@ function fromUrl(s) {
   if (qp && !ll.length) {
     out.query = qp.replace(/\+/g, ' ').trim();
     const parts = out.query.split(/[,，]\s*/);
-    if (!out.name) out.name = parts[0];
-    if (parts.length > 1) out.address = parts.slice(1).join(', ');
+    // 兩種格式：「店名, 地址」或「地址店名」（中間沒有分隔）
+    const a = parseAddr(parts.length > 1 ? parts.slice(1).join(' ') : out.query);
+    if (parts.length > 1) { if (!out.name) out.name = parts[0].trim(); }
+    else if (a && a.rest) { if (!out.name) out.name = a.rest; }
+    else if (!a && !out.name) out.name = out.query;
+    if (a) { out.address = a.full; out.addr = a; }
   }
   return out;
 }

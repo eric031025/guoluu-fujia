@@ -3,7 +3,7 @@
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-const VERSION = 'v1.4';
+const VERSION = 'v1.5';
 
 // ---------- 儲存 ----------
 const KEY = 'guoluu.v1';
@@ -237,15 +237,19 @@ async function findParking() {
       return { p, live, av, tot, ratio, col, closed };
     });
     rows.sort((x, y) => (y.live && y.av > 0) - (x.live && x.av > 0) || x.p.d - y.p.d);
-    msg.textContent = lots.length ? `半徑 ${fmtDist(S.radius)} 內 ${lots.length} 個停車場 · 有空位的排前面` : `半徑 ${fmtDist(S.radius)} 內找不到有登錄的停車場，可以到設定把半徑調大`;
+    const liveN = rows.filter(r => r.live).length;
+    msg.textContent = lots.length
+      ? `半徑 ${fmtDist(S.radius)} 內 ${lots.length} 個停車場，其中 ${liveN} 個有即時車位` + (liveN ? ' · 有空位的排前面' : '（這一區的停車場多半沒有回報即時車位）')
+      : `半徑 ${fmtDist(S.radius)} 內找不到有登錄的停車場，可以到設定把半徑調大`;
     box.innerHTML = rows.map(({ p, live, av, tot, ratio, col, closed }) => `
       <div class="card park"><div class="row">
         <div class="grow"><div class="name">${esc(p.n)}</div><div class="sub">${esc(fmtDist(p.d))} · ${esc(p.a)}</div></div>
         <div class="num" style="color:${col}">${closed ? '休' : live ? esc(av) : '—'}<small>${closed ? '未營業' : live ? '剩 / ' + esc(tot) : '沒有即時資料'}</small></div>
       </div>
       ${live ? `<div class="bar"><i style="width:${Math.max(3, Math.round(ratio * 100))}%;background:${col}"></i></div>` : ''}
-      ${p.f ? `<div class="sub" style="margin-top:8px">${esc(p.f.slice(0, 90))}${p.f.length > 90 ? '…' : ''}</div>` : ''}
-      <div class="btns"><a class="b go" href="${esc(navUrl(p))}" target="_blank" rel="noopener">導航到這裡</a></div></div>`).join('');
+      ${p.f ? `<div class="sub" style="margin-top:8px">收費（政府資料，可能沒更新）：${esc(p.f.slice(0, 90))}${p.f.length > 90 ? '…' : ''}</div>` : ''}
+      <div class="btns"><a class="b go" href="${esc(navUrl(p))}" target="_blank" rel="noopener">導航到這裡</a>
+        <a class="b" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.n + ' ' + p.a)}" target="_blank" rel="noopener">看現場價格／評論</a></div></div>`).join('');
   } catch (e) {
     msg.innerHTML = `<span class="err">${esc(e.message === 'Failed to fetch' ? '連不上停車資料，可能沒網路，或瀏覽器擋了這個請求' : e.message)}</span>`;
   }

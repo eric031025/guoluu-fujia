@@ -3,7 +3,7 @@
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-const VERSION = 'v1.12';
+const VERSION = 'v1.13';
 // 連結解析服務（Cloudflare Worker），內建，使用者不用設定
 const RESOLVER = 'https://guoluu-resolve.eric031025.workers.dev';
 
@@ -92,9 +92,11 @@ function parseCoord(s) {
   return null;
 }
 function addPlace(p) {
-  const dup = S.places.find(x => x.name === p.name && Math.abs(x.lat - p.lat) < 1e-4 && Math.abs(x.lon - p.lon) < 1e-4);
+  const trip = p.trip !== undefined ? p.trip : (S.trip === 'all' || S.trip === 'none' ? null : S.trip);
+  // 只在同一個行程裡檢查重複：同一間店可以出現在不同行程
+  const dup = S.places.find(x => (x.trip || null) === (trip || null) && x.name === p.name && Math.abs(x.lat - p.lat) < 1e-4 && Math.abs(x.lon - p.lon) < 1e-4);
   if (dup) return false;
-  S.places.push(Object.assign({ id: newId('p'), added: Date.now(), indoor: false, url: '', trip: S.trip === 'all' || S.trip === 'none' ? null : S.trip }, p));
+  S.places.push(Object.assign({ id: newId('p'), added: Date.now(), indoor: false, url: '' }, p, { trip }));
   save(); return true;
 }
 let openId = null;
@@ -286,12 +288,12 @@ $('#tiAdd').addEventListener('click', () => {
   let name = pendingTrip.n, i = 2;
   while (S.trips.some(t => t.name === name)) name = `${pendingTrip.n} ${i++}`;
   const t = { id: newId('t'), name }; S.trips.push(t);
-  const saveTrip = S.trip; S.trip = t.id;
   let n = 0;
   for (const [nm, lat, lon, note, approx, indoor] of pendingTrip.p) if (addPlace({ name: nm, lat, lon, note, approx: !!approx, indoor: !!indoor, trip: t.id })) n++;
-  if (!n) S.trip = saveTrip;
-  pendingTrip = null; $('#tripImport').hidden = true;
-  save(); refresh(); pasteMsg(`已加入行程「${name}」，共 ${n} 間店`);
+  if (n) S.trip = t.id; else S.trips = S.trips.filter(x => x !== t);
+  pendingTrip = null; $('#tripImport').hidden = true; $('#pasteManual').hidden = true; $('#pasteInput').value = '';
+  save(); refresh();
+  pasteMsg(n ? `已加入行程「${name}」，共 ${n} 間店 ✓` : '這個行程是空的，沒有加入任何店。', !n);
 });
 
 async function resolveLink(text) {

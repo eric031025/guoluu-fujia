@@ -3,7 +3,7 @@
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-const VERSION = 'v1.11';
+const VERSION = 'v1.12';
 // 連結解析服務（Cloudflare Worker），內建，使用者不用設定
 const RESOLVER = 'https://guoluu-resolve.eric031025.workers.dev';
 
@@ -107,7 +107,7 @@ function renderTrips() {
   $('#tripChips').innerHTML = chips.map(([id, n]) => `<button class="chip${S.trip === id ? ' on' : ''}" type="button" data-trip="${esc(id)}">${esc(n)}</button>`).join('') +
     '<button class="chip add" type="button" data-trip="+">＋新行程</button>';
   const t = tripOf(S.trip), bar = [];
-  if (t) bar.push(`<button class="b" type="button" data-tact="rename">改名稱</button>`, `<button class="b" type="button" data-tact="del">刪除行程</button>`);
+  if (t) bar.push(`<button class="b go" type="button" data-tact="share">分享行程</button>`, `<button class="b" type="button" data-tact="rename">改名稱</button>`, `<button class="b" type="button" data-tact="del">刪除行程</button>`);
   if (none && (S.trip === 'all' || S.trip === 'none')) bar.push(`<button class="b" type="button" data-tact="auto">依縣市自動分組（${none} 間未分組）</button>`);
   $('#tripBar').innerHTML = bar.join('');
 }
@@ -170,6 +170,7 @@ $('#tripCancel').addEventListener('click', () => { $('#tripName').value = ''; $(
 $('#tripBar').addEventListener('click', e => {
   const b = e.target.closest('button[data-tact]'); if (!b) return;
   const t = tripOf(S.trip);
+  if (b.dataset.tact === 'share' && t) shareTrip(t);
   if (b.dataset.tact === 'rename' && t) {
     const row = $('#tripBar');
     row.innerHTML = `<input type="text" id="tripRename" value="${esc(t.name)}" style="flex:1 1 200px"><button class="b go" type="button" data-tact="renameOk">儲存</button>`;
@@ -241,7 +242,61 @@ async function lookupLink(text) {
   if (!r.ok || j.lat == null) throw new Error(j.error || '這個連結讀不到地點，換一個分享方式再試。');
   return { ...j, name: j.name || hint, url: j.url || url };
 }
+// ---------- 分享行程（整個行程壓縮進一個連結，不需要伺服器） ----------
+const b64u = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = str => Uint8Array.from(atob(str.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+async function pipe(bytes, stream) { return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer()); }
+async function packTrip(t) {
+  const data = { v: 1, n: t.name, p: S.places.filter(p => p.trip === t.id).map(p => [p.name, +p.lat.toFixed(5), +p.lon.toFixed(5), p.note || '', p.approx ? 1 : 0, p.indoor ? 1 : 0]) };
+  const raw = new TextEncoder().encode(JSON.stringify(data));
+  if (typeof CompressionStream !== 'undefined') { try { return 'z' + b64u(await pipe(raw, new CompressionStream('deflate-raw'))); } catch {} }
+  return 'j' + b64u(raw);
+}
+async function unpackTrip(code) {
+  let bytes = unb64u(code.slice(1));
+  if (code[0] === 'z') bytes = await pipe(bytes, new DecompressionStream('deflate-raw'));
+  const d = JSON.parse(new TextDecoder().decode(bytes));
+  if (!d || !d.n || !Array.isArray(d.p)) throw new Error('bad');
+  return d;
+}
+const appUrl = () => location.origin + location.pathname;
+async function shareTrip(t) {
+  const n = S.places.filter(p => p.trip === t.id).length;
+  if (!n) return alertBar('這個行程還沒有店，先加幾間再分享。');
+  const url = appUrl() + '#trip=' + await packTrip(t);
+  const text = `我分享了國旅副駕的行程「${t.name}」（${n} 間店）\n\n已經有國旅副駕：複製這整則訊息，打開 App 按「貼上 Google 地圖連結」\n還沒有：點下面的連結打開\n${url}`;
+  try { if (navigator.share) { await navigator.share({ text }); return; } } catch (e) { if (e.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(text); alertBar('已複製分享訊息，貼到 LINE 傳給朋友就好。'); }
+  catch { alertBar('這台裝置不能自動分享或複製。'); }
+}
+function alertBar(t) { pasteMsg(t); $('#pasteCard').scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+let pendingTrip = null;
+async function showTripImport(code) {
+  try { pendingTrip = await unpackTrip(code); }
+  catch { pendingTrip = null; return pasteMsg('這個分享連結壞掉了，請朋友再分享一次。', true); }
+  $('#confirmBox').hidden = true;
+  $('#tiTitle').textContent = `朋友分享的行程「${pendingTrip.n}」，共 ${pendingTrip.p.length} 間店`;
+  $('#tiList').textContent = pendingTrip.p.map(x => x[0]).join('、');
+  $('#tripImport').hidden = false; pasteMsg('');
+  show('saved'); $('#pasteCard').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+$('#tiCancel').addEventListener('click', () => { pendingTrip = null; $('#tripImport').hidden = true; });
+$('#tiAdd').addEventListener('click', () => {
+  if (!pendingTrip) return;
+  let name = pendingTrip.n, i = 2;
+  while (S.trips.some(t => t.name === name)) name = `${pendingTrip.n} ${i++}`;
+  const t = { id: newId('t'), name }; S.trips.push(t);
+  const saveTrip = S.trip; S.trip = t.id;
+  let n = 0;
+  for (const [nm, lat, lon, note, approx, indoor] of pendingTrip.p) if (addPlace({ name: nm, lat, lon, note, approx: !!approx, indoor: !!indoor, trip: t.id })) n++;
+  if (!n) S.trip = saveTrip;
+  pendingTrip = null; $('#tripImport').hidden = true;
+  save(); refresh(); pasteMsg(`已加入行程「${name}」，共 ${n} 間店`);
+});
+
 async function resolveLink(text) {
+  const code = (String(text || '').match(/#trip=([A-Za-z0-9_-]+)/) || [])[1];
+  if (code) return showTripImport(code);
   pasteMsg('解析中…');
   try { showConfirm(await lookupLink(text)); } catch (e) { pasteMsg(e.message, true); }
 }
@@ -451,6 +506,7 @@ function refresh() {
 }
 
 fillSettings(); refresh();
+{ const m = location.hash.match(/^#trip=([A-Za-z0-9_-]+)/); if (m) { history.replaceState(null, '', location.pathname); showTripImport(m[1]); } }
 $('#ver').textContent = VERSION;
 if (!S.gps || Date.now() - S.gps.t > 10 * 60e3) locate(); else if (!S.gps.town) whereAmI();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
